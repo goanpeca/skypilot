@@ -2228,6 +2228,12 @@ envs:
   HF_TOKEN: env-marker-secret
 secrets:
   WANDB_API_KEY: secret-marker-value
+config:
+  kubernetes:
+    pod_config:
+      spec:
+        imagePullSecrets:
+        - name: task-config-marker
 run: echo hi
 """
 
@@ -2244,8 +2250,10 @@ def _launch_body_with_secrets():
 def test_redact_request_body_for_display_strips_secrets():
     body = _launch_body_with_secrets()
     out = requests._redact_request_body_for_display(body)
-    # No secret marker survives anywhere in the display serialization.
-    for marker in ('env-marker-secret', 'secret-marker-value', 'CONFIG-MARKER'):
+    # No secret marker survives anywhere in the display serialization -- incl.
+    # the task-level `config:` override (task-scoped skypilot config).
+    for marker in ('env-marker-secret', 'secret-marker-value', 'CONFIG-MARKER',
+                   'task-config-marker'):
         assert marker not in out, f'{marker!r} leaked in display body'
     assert '<redacted>' in out
     # Non-secret structure is preserved for readability.

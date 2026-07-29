@@ -211,6 +211,12 @@ def _redact_task_yaml_str(task_yaml_str: str) -> str:
             task_lib.redact_task_yaml_dict(node)
             if isinstance(node.get('envs'), dict):
                 node['envs'] = {k: _REDACTED for k in node['envs']}
+            # A task's `config:` is a per-task skypilot-config override (the
+            # task-scoped counterpart of the caller-level
+            # override_skypilot_config redacted above) and can carry the same
+            # provider/credential-like values, so redact it wholesale too.
+            if node.get('config'):
+                node['config'] = _REDACTED
         elif isinstance(node, list):
             for item in node:
                 _redact_node(item)
