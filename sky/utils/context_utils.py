@@ -180,6 +180,36 @@ def wait_process(ctx: context.SkyPilotContext,
             break
 
 
+def cancellable_sleep(seconds: float, poll_interval: float = 0.5) -> None:
+    """Sleep, raising asyncio.CancelledError if the context gets cancelled.
+
+    ``time.sleep()`` cannot observe ``ctx.cancel()``, so a polling loop that
+    sleeps between iterations holds its worker thread until the loop's own exit
+    condition is met -- potentially long after the client that asked for the
+    work disconnected. Sleeping in ``poll_interval`` slices lets such a loop
+    give the thread back within one slice.
+
+    Outside a context (CLI, or code running on a cluster) this is exactly
+    ``time.sleep(seconds)``.
+
+    Raises:
+        asyncio.CancelledError: If the context is cancelled before or during
+            the sleep.
+    """
+    ctx = context.get()
+    if ctx is None:
+        time.sleep(seconds)
+        return
+    deadline = time.time() + seconds
+    while True:
+        if ctx.is_canceled():
+            raise asyncio.CancelledError()
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return
+        time.sleep(min(poll_interval, remaining))
+
+
 F = TypeVar('F', bound=Callable[..., Any])
 
 

@@ -54,6 +54,8 @@ from sky.usage import usage_lib
 from sky.utils import annotations
 from sky.utils import common as common_lib
 from sky.utils import common_utils
+from sky.utils import context as context_lib
+from sky.utils import context_utils
 from sky.utils import controller_utils
 from sky.utils import debug_dump_helpers
 from sky.utils import infra_utils
@@ -1791,8 +1793,14 @@ def stream_logs_by_id(
                 os.kill(os.getpid(), signal.SIGTERM)
                 return
 
-    watchdog = threading.Thread(target=_orphan_watchdog, daemon=True)
-    watchdog.start()
+    # The watchdog detects a dropped `kubectl exec` connection, which is only
+    # meaningful when this runs as a subprocess on the controller. Inside a
+    # context we are in the API server, where a client disconnect arrives as
+    # ctx.cancel() instead, and the watchdog's own loop would keep the thread
+    # alive for the lifetime of the process.
+    if context_lib.get() is None:
+        watchdog = threading.Thread(target=_orphan_watchdog, daemon=True)
+        watchdog.start()
 
     def should_keep_logging(status: managed_job_state.ManagedJobStatus) -> bool:
         # If we see CANCELLING, just exit - we could miss some job logs but the
@@ -1859,7 +1867,7 @@ def stream_logs_by_id(
         prev_msg = msg
         while (managed_job_status :=
                managed_job_state.get_status(job_id)) is None:
-            time.sleep(1)
+            context_utils.cancellable_sleep(1)
 
         # Show hint about per-task filtering when there are multiple tasks
         if num_tasks > 1 and task is None:
@@ -2121,7 +2129,8 @@ def stream_logs_by_id(
                         prev_msg = msg
                     if waited >= JOB_STATUS_CHECK_GAP_SECONDS:
                         break
-                    time.sleep(_PROVISION_LOG_POLL_GAP_SECONDS)
+                    context_utils.cancellable_sleep(
+                        _PROVISION_LOG_POLL_GAP_SECONDS)
                     waited += _PROVISION_LOG_POLL_GAP_SECONDS
                 latest_task_id, managed_job_status = (
                     managed_job_state.get_latest_task_id_status(job_id))
@@ -2219,7 +2228,8 @@ def stream_logs_by_id(
                         while not is_managed_job_status_updated(
                                 managed_job_status :=
                                 managed_job_state.get_status(job_id)):
-                            time.sleep(JOB_STATUS_CHECK_GAP_SECONDS)
+                            context_utils.cancellable_sleep(
+                                JOB_STATUS_CHECK_GAP_SECONDS)
                         assert managed_job_status is not None, (
                             job_id, managed_job_status)
                         continue
@@ -2251,7 +2261,8 @@ def stream_logs_by_id(
                             managed_job_state.get_latest_task_id_status(job_id))
                         if original_task_id != latest_task_id:
                             break
-                        time.sleep(JOB_STATUS_CHECK_GAP_SECONDS)
+                        context_utils.cancellable_sleep(
+                            JOB_STATUS_CHECK_GAP_SECONDS)
                     assert managed_job_status is not None, (job_id,
                                                             latest_task_id,
                                                             managed_job_status)
@@ -2285,7 +2296,7 @@ def stream_logs_by_id(
             # controller, and check the managed job queue again.
             # Wait a bit longer than the controller, so as to make sure the
             # managed job state is updated.
-            time.sleep(3 * JOB_STATUS_CHECK_GAP_SECONDS)
+            context_utils.cancellable_sleep(3 * JOB_STATUS_CHECK_GAP_SECONDS)
             managed_job_status = managed_job_state.get_status(job_id)
             assert managed_job_status is not None, (job_id, managed_job_status)
 
@@ -2297,7 +2308,7 @@ def stream_logs_by_id(
     assert managed_job_status is not None, job_id
     while (should_keep_logging(managed_job_status) and follow and
            wait_seconds < _FINAL_JOB_STATUS_WAIT_TIMEOUT_SECONDS):
-        time.sleep(1)
+        context_utils.cancellable_sleep(1)
         wait_seconds += 1
         managed_job_status = managed_job_state.get_status(job_id)
         assert managed_job_status is not None, job_id
@@ -2391,7 +2402,7 @@ def stream_logs(job_id: Optional[int],
                 return '', exceptions.JobExitCode.from_managed_job_status(
                     job_status)
 
-            time.sleep(log_lib.SKY_LOG_WAITING_GAP_SECONDS)
+            context_utils.cancellable_sleep(log_lib.SKY_LOG_WAITING_GAP_SECONDS)
 
         # This code is based on log_lib.tail_logs. We can't use that code
         # exactly because state works differently between managed jobs and
@@ -2450,10 +2461,12 @@ def stream_logs(job_id: Optional[int],
                     if job_status.is_terminal():
                         break
 
-                    time.sleep(log_lib.SKY_LOG_TAILING_GAP_SECONDS)
+                    context_utils.cancellable_sleep(
+                        log_lib.SKY_LOG_TAILING_GAP_SECONDS)
 
                 # Wait for final logs to be written.
-                time.sleep(1 + log_lib.SKY_LOG_TAILING_GAP_SECONDS)
+                context_utils.cancellable_sleep(
+                    1 + log_lib.SKY_LOG_TAILING_GAP_SECONDS)
 
                 # Print any remaining logs including incomplete line.
                 remaining = f.read()
